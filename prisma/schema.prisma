@@ -1,0 +1,191 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Auth & Users ───────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  passwordHash  String
+  role          String    @default("user") // "user" | "admin"
+  avatarUrl     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  refreshTokens   RefreshToken[]
+  workspaces      WorkspaceMember[]
+  ownedWorkspaces Workspace[]  @relation("WorkspaceOwner")
+  agentRuns       AgentRun[]
+  installedSkills Skill[]      @relation("SkillInstaller")
+}
+
+model RefreshToken {
+  id              String    @id @default(uuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash       String    @unique
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  replacedByToken String?
+  userAgent       String?
+  ipAddress       String?
+  createdAt       DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// ─── Workspaces ─────────────────────────────────────────────────
+
+model Workspace {
+  id          String    @id @default(cuid())
+  name        String
+  slug        String    @unique
+  description String?
+  ownerId     String
+  owner       User      @relation("WorkspaceOwner", fields: [ownerId], references: [id])
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  members   WorkspaceMember[]
+  projects  Project[]
+  skills    Skill[]
+}
+
+model WorkspaceMember {
+  id          String    @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        String    @default("viewer") // "owner" | "editor" | "viewer"
+  joinedAt    DateTime  @default(now())
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+}
+
+// ─── Projects ───────────────────────────────────────────────────
+
+model Project {
+  id           String   @id @default(cuid())
+  workspaceId  String
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name         String
+  description  String?
+  mode         String   @default("non-coder") // "non-coder" | "developer"
+  status       String   @default("draft") // "draft" | "active" | "archived"
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  conversations  Conversation[]
+  prdVersions    PrdVersion[]
+  agentRuns      AgentRun[]
+}
+
+// ─── Conversations (Intake Q&A) ────────────────────────────────
+
+model Conversation {
+  id        String   @id @default(cuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  role      String   // "user" | "assistant"
+  content   String
+  metadata  String?  // JSON string for structured data extracted
+  createdAt DateTime @default(now())
+
+  @@index([projectId])
+}
+
+// ─── PRD Versions ──────────────────────────────────────────────
+
+model PrdVersion {
+  id        String   @id @default(cuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  version   Int
+  title     String
+  content   String   // Markdown content of the full PRD
+  summary   String?  // Short AI-generated summary
+  techStack String?  // JSON string: recommended tech stack
+  dbSchema  String?  // JSON string: generated DB schema
+  erdData   String?  // JSON string: ERD visualization data
+  status    String   @default("draft") // "draft" | "published" | "archived"
+  createdAt DateTime @default(now())
+
+  sharedLinks SharedPrdLink[]
+
+  @@unique([projectId, version])
+  @@index([projectId])
+}
+
+// ─── Shared PRD Links ──────────────────────────────────────────
+
+model SharedPrdLink {
+  id           String   @id @default(cuid())
+  prdVersionId String
+  prdVersion   PrdVersion @relation(fields: [prdVersionId], references: [id], onDelete: Cascade)
+  token        String   @unique // signed share token
+  expiresAt    DateTime?
+  viewCount    Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  @@index([prdVersionId])
+}
+
+// ─── Skills ─────────────────────────────────────────────────────
+
+model Skill {
+  id           String      @id @default(cuid())
+  scope        String      @default("GLOBAL") // "GLOBAL" | "WORKSPACE"
+  workspaceId  String?
+  workspace    Workspace?  @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  name         String
+  slug         String      @unique
+  description  String
+  sourceType   String      @default("LOCAL_FOLDER") // "LOCAL_FOLDER" | "WEB_UPLOAD" | "GIT_REGISTRY"
+  sourceRef    String?     // file path, upload ID, or git URL+ref
+  promptModule String
+  allowedTools String      // JSON string: declarative tool list
+  configSchema String?     // JSON string: optional JSON Schema for user params
+  version      String      @default("1.0.0")
+  isActive     Boolean     @default(true)
+  installedBy  String
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  installer User @relation("SkillInstaller", fields: [installedBy], references: [id])
+
+  @@index([workspaceId])
+  @@index([scope, isActive])
+}
+
+// ─── Agent Run Cost Tracking ────────────────────────────────────
+
+model AgentRun {
+  id              String   @id @default(cuid())
+  projectId       String
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId          String?
+  user            User?    @relation(fields: [userId], references: [id])
+  agentType       String   // "intake_orchestrator" | "stack_advisor" | "schema_architect" | "industry_research" | "prd_composer"
+  modelUsed       String   // e.g. "glm-4-flash", "glm-5.2"
+  escalated       Boolean  @default(false)
+  skillsApplied   String?  // JSON string: array of skill slugs
+  inputTokens     Int?
+  outputTokens    Int?
+  estimatedCostUsd String? // stored as string to avoid Decimal precision issues in SQLite
+  startedAt       DateTime @default(now())
+  completedAt     DateTime?
+  status          String   @default("running") // "running" | "completed" | "failed"
+  errorMessage    String?
+
+  @@index([projectId])
+  @@index([userId])
+}

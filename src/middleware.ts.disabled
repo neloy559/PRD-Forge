@@ -1,0 +1,74 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { verifyAccessToken } from '@/lib/auth-edge';
+
+// Public paths that don't require authentication
+const PUBLIC_PATHS = [
+  '/api/auth/',
+  '/_next/',
+  '/favicon',
+  '/robots.txt',
+  '/logo.svg',
+];
+
+function isPublicPath(pathname: string): boolean {
+  return PUBLIC_PATHS.some((p) => pathname.startsWith(p));
+}
+
+export async function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+
+  // Allow public paths
+  if (isPublicPath(pathname)) {
+    return NextResponse.next();
+  }
+
+  // API routes require auth
+  if (pathname.startsWith('/api/')) {
+    const authHeader = request.headers.get('authorization');
+    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
+
+    if (!token) {
+      return NextResponse.json(
+        { error: 'Authentication required' },
+        { status: 401 }
+      );
+    }
+
+    try {
+      const payload = await verifyAccessToken(token);
+
+      if (!payload) {
+        return NextResponse.json(
+          { error: 'Invalid or expired token' },
+          { status: 401 }
+        );
+      }
+
+      // Inject user info into headers for downstream handlers
+      const requestHeaders = new Headers(request.headers);
+      requestHeaders.set('x-user-id', payload.sub);
+      requestHeaders.set('x-user-role', payload.role);
+      if (payload.workspaceId) {
+        requestHeaders.set('x-workspace-id', payload.workspaceId);
+      }
+
+      return NextResponse.next({
+        request: { headers: requestHeaders },
+      });
+    } catch {
+      return NextResponse.json(
+        { error: 'Authentication error' },
+        { status: 401 }
+      );
+    }
+  }
+
+  // Non-API, non-public paths — pass through
+  return NextResponse.next();
+}
+
+export const config = {
+  matcher: [
+    '/((?!_next/static|_next/image|favicon.ico).*)',
+  ],
+};
