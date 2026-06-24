@@ -463,9 +463,40 @@ export const workspacesApi = {
   list: () =>
     apiFetch<Workspace[]>('/api/workspaces'),
 
+  get: (id: string) =>
+    apiFetch<Workspace>(`/api/workspaces/${id}`),
+
   create: (data: { name: string; description?: string }) =>
     apiFetch<Workspace>('/api/workspaces', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+
+  update: (id: string, data: Partial<Pick<Workspace, 'name' | 'description'>>) =>
+    apiFetch<Workspace>(`/api/workspaces/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+
+  delete: (id: string) =>
+    apiFetch<{ message: string }>(`/api/workspaces/${id}`, { method: 'DELETE' }),
+
+  // Workspace members
+  getMembers: (workspaceId: string) =>
+    apiFetch<any[]>(`/api/workspaces/${workspaceId}/members`),
+
+  addMember: (workspaceId: string, data: { userId: string; role?: string }) =>
+    apiFetch<any>(`/api/workspaces/${workspaceId}/members`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  updateMember: (workspaceId: string, userId: string, data: { role: string }) =>
+    apiFetch<any>(`/api/workspaces/${workspaceId}/members/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+
+  removeMember: (workspaceId: string, userId: string) =>
+    apiFetch<{ message: string }>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: 'DELETE' }),
 };
