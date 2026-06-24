@@ -12,11 +12,54 @@ export async function GET(request: NextRequest) {
     const userId = auth.userId;
 
     const { searchParams } = new URL(request.url);
-    const workspaceId = searchParams.get('workspaceId');
+    let workspaceId = searchParams.get('workspaceId');
     const period = searchParams.get('period') || 'week';
 
+    // Auto-resolve workspace if not provided
     if (!workspaceId) {
-      return NextResponse.json({ error: 'workspaceId is required.' }, { status: 400 });
+      const ownedWorkspace = await db.workspace.findFirst({
+        where: { ownerId: userId },
+        select: { id: true },
+      });
+      if (ownedWorkspace) {
+        workspaceId = ownedWorkspace.id;
+      } else {
+        const membership = await db.workspaceMember.findFirst({
+          where: { userId },
+          select: { workspaceId: true },
+        });
+        if (membership) {
+          workspaceId = membership.workspaceId;
+        }
+      }
+    }
+
+    if (!workspaceId) {
+      // No workspace found, return empty stats
+      return NextResponse.json({
+        period,
+        since: new Date(),
+        workspaceId: null,
+        totalRuns: 0,
+        completedRuns: 0,
+        failedRuns: 0,
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        totalEstimatedCostUsd: 0,
+        stats: {
+          totalCost: 0,
+          totalInputTokens: 0,
+          totalOutputTokens: 0,
+          totalTokens: 0,
+          runCount: 0,
+          completedCount: 0,
+          failedCount: 0,
+          runningCount: 0,
+          avgCostPerRun: 0,
+          avgTokensPerRun: 0,
+        },
+        byAgentType: {},
+      });
     }
 
     const rateResult = rateLimiter.check(`api:${userId}`, RATE_LIMITS.GENERAL_API.limit, RATE_LIMITS.GENERAL_API.windowMs);
@@ -105,6 +148,14 @@ export async function GET(request: NextRequest) {
       period,
       since,
       workspaceId,
+      // Legacy format (what the frontend dashboard expects)
+      totalRuns: runs.length,
+      completedRuns: completedCount,
+      failedRuns: failedCount,
+      totalInputTokens,
+      totalOutputTokens,
+      totalEstimatedCostUsd: totalCost,
+      // New structured format
       stats: {
         totalCost,
         totalInputTokens,

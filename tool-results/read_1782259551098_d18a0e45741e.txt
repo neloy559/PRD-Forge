@@ -1,0 +1,2002 @@
+     1→'use client'
+     2→
+     3→import React, { useState, useEffect, useRef, useCallback } from 'react'
+     4→import { motion, AnimatePresence } from 'framer-motion'
+     5→import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
+     6→import { useTheme } from 'next-themes'
+     7→import ReactMarkdown from 'react-markdown'
+     8→import { toast } from 'sonner'
+     9→import { useAuthStore } from '@/store/auth-store'
+    10→import {
+    11→  authApi, projectsApi, chatApi, prdApi, skillsApi,
+    12→  agentRunsApi, workspacesApi,
+    13→  type Project, type ConversationMessage, type PrdVersion,
+    14→  type Skill, type AgentRunStats, type Workspace,
+    15→} from '@/lib/api'
+    16→
+    17→// ─── shadcn/ui Components ─────────────────────────────────────────────
+    18→import { Button } from '@/components/ui/button'
+    19→import { Input } from '@/components/ui/input'
+    20→import { Label } from '@/components/ui/label'
+    21→import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+    22→import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+    23→import { Badge } from '@/components/ui/badge'
+    24→import { Separator } from '@/components/ui/separator'
+    25→import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+    26→import { ScrollArea } from '@/components/ui/scroll-area'
+    27→import { Sheet, SheetContent, SheetTrigger, SheetTitle } from '@/components/ui/sheet'
+    28→import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+    29→import { Skeleton } from '@/components/ui/skeleton'
+    30→import { Switch } from '@/components/ui/switch'
+    31→import { Textarea } from '@/components/ui/textarea'
+    32→import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+    33→import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+    34→import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
+    35→import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+    36→import { Checkbox } from '@/components/ui/checkbox'
+    37→import { Progress } from '@/components/ui/progress'
+    38→import {
+    39→  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
+    40→  DropdownMenuSeparator, DropdownMenuTrigger,
+    41→} from '@/components/ui/dropdown-menu'
+    42→
+    43→// ─── Lucide Icons ─────────────────────────────────────────────────────
+    44→import {
+    45→  Sparkles, ArrowRight, Brain, Layers, GitBranch, Cpu,
+    46→  MessageSquare, FileText, History, Settings, LayoutDashboard,
+    47→  LogOut, Plus, Send, ChevronLeft, Sun, Moon, Monitor,
+    48→  Copy, ExternalLink, Trash2, RefreshCw, Wrench,
+    49→  Globe, FolderOpen, Package, Zap, Bot, User, Mail,
+    50→  Lock, Eye, EyeOff, Search, MoreVertical, Pencil,
+    51→  Share2, Check, X, AlertCircle, Loader2, Inbox,
+    52→  Code2, Database, Network, TrendingUp, FolderKanban,
+    53→  Menu, ChevronDown, ClipboardList, Shield,
+    54→} from 'lucide-react'
+    55→
+    56→// ─── Types ────────────────────────────────────────────────────────────
+    57→
+    58→type AppView = 'landing' | 'login' | 'register' | 'dashboard' | 'project' | 'skills' | 'app-settings'
+    59→type SidebarNav = 'dashboard' | 'projects' | 'skills' | 'settings'
+    60→
+    61→interface NewProjectForm {
+    62→  name: string
+    63→  description: string
+    64→  mode: 'non-coder' | 'developer'
+    65→}
+    66→
+    67→// ─── Animation Variants ──────────────────────────────────────────────
+    68→
+    69→const pageVariants = {
+    70→  initial: { opacity: 0, y: 12 },
+    71→  animate: { opacity: 1, y: 0, transition: { duration: 0.3, ease: 'easeOut' } },
+    72→  exit: { opacity: 0, y: -8, transition: { duration: 0.2 } },
+    73→}
+    74→
+    75→const staggerContainer = {
+    76→  animate: { transition: { staggerChildren: 0.08 } },
+    77→}
+    78→
+    79→const fadeUp = {
+    80→  initial: { opacity: 0, y: 20 },
+    81→  animate: { opacity: 1, y: 0, transition: { duration: 0.4, ease: 'easeOut' } },
+    82→}
+    83→
+    84→// ═══════════════════════════════════════════════════════════════════════
+    85→// MAIN APP COMPONENT
+    86→// ═══════════════════════════════════════════════════════════════════════
+    87→
+    88→export default function Home() {
+    89→  const [view, setView] = useState<AppView>('landing')
+    90→  const [sidebarNav, setSidebarNav] = useState<SidebarNav>('dashboard')
+    91→  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
+    92→  const [newProjectOpen, setNewProjectOpen] = useState(false)
+    93→  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+    94→
+    95→  const { isAuthenticated, isLoading, user, setAuth, clearAuth, setLoading } = useAuthStore()
+    96→
+    97→  // Check auth on mount
+    98→  useEffect(() => {
+    99→    const checkAuth = async () => {
+   100→      setLoading(true)
+   101→      try {
+   102→        const data = await authApi.refresh()
+   103→        if (data) {
+   104→          setView('dashboard')
+   105→        } else {
+   106→          setView('landing')
+   107→        }
+   108→      } catch {
+   109→        setView('landing')
+   110→      } finally {
+   111→        setLoading(false)
+   112→      }
+   113→    }
+   114→    checkAuth()
+   115→  }, [setAuth, clearAuth, setLoading])
+   116→
+   117→  // Redirect to dashboard if auth changes
+   118→  useEffect(() => {
+   119→    if (isAuthenticated && (view === 'landing' || view === 'login' || view === 'register')) {
+   120→      setView('dashboard')
+   121→    }
+   122→  }, [isAuthenticated, view])
+   123→
+   124→  // Sync sidebar nav → view
+   125→  const handleSidebarNav = (nav: SidebarNav) => {
+   126→    setSidebarNav(nav)
+   127→    setSelectedProjectId(null)
+   128→    if (nav === 'dashboard' || nav === 'projects') setView('dashboard')
+   129→    else if (nav === 'skills') setView('skills')
+   130→    else if (nav === 'settings') setView('app-settings')
+   131→    setMobileSidebarOpen(false)
+   132→  }
+   133→
+   134→  const handleSelectProject = (projectId: string) => {
+   135→    setSelectedProjectId(projectId)
+   136→    setView('project')
+   137→    setMobileSidebarOpen(false)
+   138→  }
+   139→
+   140→  const handleLogout = async () => {
+   141→    try {
+   142→      await authApi.logout()
+   143→    } catch { /* ignore */ }
+   144→    clearAuth()
+   145→    setView('landing')
+   146→  }
+   147→
+   148→  if (isLoading) {
+   149→    return <LoadingScreen />
+   150→  }
+   151→
+   152→  // ─── Auth Views ─────────────────────────────────────────────────
+   153→  if (!isAuthenticated) {
+   154→    return (
+   155→      <AnimatePresence mode="wait">
+   156→        {view === 'landing' && <LandingPage key="landing" onNavigate={setView} />}
+   157→        {view === 'login' && <LoginPage key="login" onNavigate={setView} />}
+   158→        {view === 'register' && <RegisterPage key="register" onNavigate={setView} />}
+   159→      </AnimatePresence>
+   160→    )
+   161→  }
+   162→
+   163→  // ─── App Shell ──────────────────────────────────────────────────
+   164→  return (
+   165→    <div className="min-h-screen flex bg-background">
+   166→      {/* Desktop Sidebar */}
+   167→      <aside className="hidden md:flex md:w-64 md:flex-col border-r border-border bg-sidebar">
+   168→        <AppSidebar
+   169→          nav={sidebarNav}
+   170→          onNav={handleSidebarNav}
+   171→          user={user}
+   172→          onLogout={handleLogout}
+   173→        />
+   174→      </aside>
+   175→
+   176→      {/* Mobile Sidebar */}
+   177→      <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
+   178→        <SheetContent side="left" className="w-72 p-0">
+   179→          <SheetTitle className="sr-only">Navigation</SheetTitle>
+   180→          <AppSidebar
+   181→            nav={sidebarNav}
+   182→            onNav={handleSidebarNav}
+   183→            user={user}
+   184→            onLogout={handleLogout}
+   185→          />
+   186→        </SheetContent>
+   187→      </Sheet>
+   188→
+   189→      {/* Main Content */}
+   190→      <main className="flex-1 min-h-screen flex flex-col">
+   191→        <div className="flex-1">
+   192→          {/* Mobile Header */}
+   193→          <header className="md:hidden sticky top-0 z-40 flex items-center gap-3 border-b border-border bg-background/95 backdrop-blur-sm px-4 py-3">
+   194→            <Button variant="ghost" size="icon" onClick={() => setMobileSidebarOpen(true)}>
+   195→              <Menu className="h-5 w-5" />
+   196→            </Button>
+   197→            <span className="font-semibold text-lg">PRD Forge</span>
+   198→          </header>
+   199→
+   200→          <AnimatePresence mode="wait">
+   201→            {view === 'dashboard' && (
+   202→              <DashboardView
+   203→                key="dashboard"
+   204→                onNewProject={() => setNewProjectOpen(true)}
+   205→                onSelectProject={handleSelectProject}
+   206→                newProjectOpen={newProjectOpen}
+   207→                onNewProjectOpenChange={setNewProjectOpen}
+   208→              />
+   209→            )}
+   210→            {view === 'project' && selectedProjectId && (
+   211→              <ProjectDetailView
+   212→                key={selectedProjectId}
+   213→                projectId={selectedProjectId}
+   214→                onBack={() => { setView('dashboard'); setSidebarNav('dashboard') }}
+   215→              />
+   216→            )}
+   217→            {view === 'skills' && <SkillsView key="skills" />}
+   218→            {view === 'app-settings' && <AppSettingsView key="settings" onLogout={handleLogout} />}
+   219→          </AnimatePresence>
+   220→        </div>
+   221→      </main>
+   222→    </div>
+   223→  )
+   224→}
+   225→
+   226→// ═══════════════════════════════════════════════════════════════════════
+   227→// LOADING SCREEN
+   228→// ═══════════════════════════════════════════════════════════════════════
+   229→
+   230→function LoadingScreen() {
+   231→  return (
+   232→    <div className="min-h-screen flex items-center justify-center bg-background">
+   233→      <div className="flex flex-col items-center gap-4">
+   234→        <div className="relative">
+   235→          <Sparkles className="h-12 w-12 text-amber-500 animate-pulse" />
+   236→        </div>
+   237→        <p className="text-muted-foreground text-sm">Loading PRD Forge...</p>
+   238→      </div>
+   239→    </div>
+   240→  )
+   241→}
+   242→
+   243→// ═══════════════════════════════════════════════════════════════════════
+   244→// LANDING PAGE
+   245→// ═══════════════════════════════════════════════════════════════════════
+   246→
+   247→function LandingPage({ onNavigate }: { onNavigate: (v: AppView) => void }) {
+   248→  const { theme, setTheme } = useTheme()
+   249→
+   250→  return (
+   251→    <motion.div
+   252→      className="min-h-screen flex flex-col bg-background"
+   253→      variants={pageVariants}
+   254→      initial="initial"
+   255→      animate="animate"
+   256→      exit="exit"
+   257→    >
+   258→      {/* Nav */}
+   259→      <header className="sticky top-0 z-50 border-b border-border bg-background/95 backdrop-blur-sm">
+   260→        <div className="max-w-6xl mx-auto flex items-center justify-between px-4 sm:px-6 h-16">
+   261→          <div className="flex items-center gap-2">
+   262→            <Sparkles className="h-6 w-6 text-amber-500" />
+   263→            <span className="font-bold text-xl">PRD Forge</span>
+   264→          </div>
+   265→          <div className="flex items-center gap-3">
+   266→            <TooltipProvider>
+   267→              <Tooltip>
+   268→                <TooltipTrigger asChild>
+   269→                  <Button variant="ghost" size="icon" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
+   270→                    <Sun className="h-4 w-4 rotate-0 scale-100 transition-all dark:-rotate-90 dark:scale-0" />
+   271→                    <Moon className="absolute h-4 w-4 rotate-90 scale-0 transition-all dark:rotate-0 dark:scale-100" />
+   272→                  </Button>
+   273→                </TooltipTrigger>
+   274→                <TooltipContent>Toggle theme</TooltipContent>
+   275→              </Tooltip>
+   276→            </TooltipProvider>
+   277→            <Button variant="ghost" onClick={() => onNavigate('login')}>Sign In</Button>
+   278→            <Button onClick={() => onNavigate('register')} className="bg-amber-600 hover:bg-amber-700 text-white">
+   279→              Get Started
+   280→            </Button>
+   281→          </div>
+   282→        </div>
+   283→      </header>
+   284→
+   285→      {/* Hero */}
+   286→      <section className="flex-1 flex items-center justify-center py-16 sm:py-24 px-4">
+   287→        <motion.div
+   288→          className="max-w-3xl mx-auto text-center"
+   289→          variants={staggerContainer}
+   290→          initial="initial"
+   291→          animate="animate"
+   292→        >
+   293→          <motion.div variants={fadeUp} className="mb-6">
+   294→            <Badge variant="secondary" className="px-3 py-1 text-sm font-medium">
+   295→              <Sparkles className="h-3.5 w-3.5 mr-1.5 text-amber-500" />
+   296→              AI-Powered PRD Generation
+   297→            </Badge>
+   298→          </motion.div>
+   299→
+   300→          <motion.h1
+   301→            variants={fadeUp}
+   302→            className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight mb-6"
+   303→          >
+   304→            Transform Ideas into{' '}
+   305→            <span className="gradient-text">Production-Ready PRDs</span>{' '}
+   306→            with AI
+   307→          </motion.h1>
+   308→
+   309→          <motion.p variants={fadeUp} className="text-lg sm:text-xl text-muted-foreground mb-10 max-w-2xl mx-auto">
+   310→            PRD Forge uses intelligent conversation to understand your vision,
+   311→            then generates comprehensive product requirement documents your team
+   312→            can actually build from.
+   313→          </motion.p>
+   314→
+   315→          <motion.div variants={fadeUp} className="flex flex-col sm:flex-row items-center justify-center gap-4">
+   316→            <Button
+   317→              size="lg"
+   318→              onClick={() => onNavigate('register')}
+   319→              className="bg-amber-600 hover:bg-amber-700 text-white px-8 h-12 text-base"
+   320→            >
+   321→              Start Building for Free
+   322→              <ArrowRight className="ml-2 h-4 w-4" />
+   323→            </Button>
+   324→            <Button variant="outline" size="lg" onClick={() => onNavigate('login')} className="px-8 h-12 text-base">
+   325→              Sign In
+   326→            </Button>
+   327→          </motion.div>
+   328→        </motion.div>
+   329→      </section>
+   330→
+   331→      {/* Features */}
+   332→      <section className="py-20 px-4 border-t border-border bg-muted/30">
+   333→        <div className="max-w-6xl mx-auto">
+   334→          <motion.div
+   335→            initial={{ opacity: 0, y: 20 }}
+   336→            whileInView={{ opacity: 1, y: 0 }}
+   337→            viewport={{ once: true, margin: '-80px' }}
+   338→            className="text-center mb-14"
+   339→          >
+   340→            <h2 className="text-3xl font-bold mb-3">Everything you need to ship faster</h2>
+   341→            <p className="text-muted-foreground text-lg">From idea to implementation-ready PRD in minutes, not days.</p>
+   342→          </motion.div>
+   343→
+   344→          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+   345→            {[
+   346→              {
+   347→                icon: Brain,
+   348→                title: 'AI-Powered Intake',
+   349→                desc: 'Chat naturally about your idea. Our AI asks the right questions to extract every detail.',
+   350→              },
+   351→              {
+   352→                icon: Layers,
+   353→                title: 'Adaptive Modes',
+   354→                desc: 'Non-coder mode explains everything simply. Developer mode dives into technical specifics.',
+   355→              },
+   356→              {
+   357→                icon: GitBranch,
+   358→                title: 'Version Control',
+   359→                desc: 'Every PRD version is tracked. Compare, revert, and evolve your requirements over time.',
+   360→              },
+   361→              {
+   362→                icon: Cpu,
+   363→                title: 'Tech Stack Intelligence',
+   364→                desc: 'Get smart tech stack recommendations and database schemas tailored to your project.',
+   365→              },
+   366→            ].map((feature, i) => (
+   367→              <motion.div
+   368→                key={feature.title}
+   369→                initial={{ opacity: 0, y: 24 }}
+   370→                whileInView={{ opacity: 1, y: 0 }}
+   371→                viewport={{ once: true, margin: '-60px' }}
+   372→                transition={{ delay: i * 0.1, duration: 0.4 }}
+   373→              >
+   374→                <Card className="h-full hover:shadow-md transition-shadow">
+   375→                  <CardHeader className="pb-3">
+   376→                    <div className="h-10 w-10 rounded-lg bg-amber-500/10 flex items-center justify-center mb-2">
+   377→                      <feature.icon className="h-5 w-5 text-amber-600 dark:text-amber-500" />
+   378→                    </div>
+   379→                    <CardTitle className="text-base">{feature.title}</CardTitle>
+   380→                  </CardHeader>
+   381→                  <CardContent>
+   382→                    <p className="text-sm text-muted-foreground leading-relaxed">{feature.desc}</p>
+   383→                  </CardContent>
+   384→                </Card>
+   385→              </motion.div>
+   386→            ))}
+   387→          </div>
+   388→        </div>
+   389→      </section>
+   390→
+   391→      {/* How It Works */}
+   392→      <section className="py-20 px-4">
+   393→        <div className="max-w-4xl mx-auto">
+   394→          <motion.div
+   395→            initial={{ opacity: 0, y: 20 }}
+   396→            whileInView={{ opacity: 1, y: 0 }}
+   397→            viewport={{ once: true, margin: '-80px' }}
+   398→            className="text-center mb-14"
+   399→          >
+   400→            <h2 className="text-3xl font-bold mb-3">How it works</h2>
+   401→            <p className="text-muted-foreground text-lg">Three steps to your perfect PRD.</p>
+   402→          </motion.div>
+   403→
+   404→          <div className="space-y-8">
+   405→            {[
+   406→              {
+   407→                step: 1,
+   408→                title: 'Describe Your Idea',
+   409→                desc: 'Start a conversation with our AI. Tell it about the problem you\'re solving and who you\'re building for.',
+   410→              },
+   411→              {
+   412→                step: 2,
+   413→                title: 'AI Refines Requirements',
+   414→                desc: 'The AI asks targeted follow-up questions to understand scope, features, user flows, and constraints.',
+   415→              },
+   416→              {
+   417→                step: 3,
+   418→                title: 'Generate Your PRD',
+   419→                desc: 'With one click, get a comprehensive PRD with tech stack recommendations, DB schema, and ERD diagrams.',
+   420→              },
+   421→            ].map((item, i) => (
+   422→              <motion.div
+   423→                key={item.step}
+   424→                initial={{ opacity: 0, x: -20 }}
+   425→                whileInView={{ opacity: 1, x: 0 }}
+   426→                viewport={{ once: true, margin: '-60px' }}
+   427→                transition={{ delay: i * 0.12, duration: 0.4 }}
+   428→                className="flex gap-6 items-start"
+   429→              >
+   430→                <div className="flex-shrink-0 h-12 w-12 rounded-full bg-amber-500/10 border-2 border-amber-500/30 flex items-center justify-center">
+   431→                  <span className="font-bold text-amber-600 dark:text-amber-500 text-lg">{item.step}</span>
+   432→                </div>
+   433→                <div className="pt-2">
+   434→                  <h3 className="font-semibold text-lg mb-1">{item.title}</h3>
+   435→                  <p className="text-muted-foreground">{item.desc}</p>
+   436→                </div>
+   437→              </motion.div>
+   438→            ))}
+   439→          </div>
+   440→        </div>
+   441→      </section>
+   442→
+   443→      {/* CTA */}
+   444→      <section className="py-16 px-4 border-t border-border">
+   445→        <div className="max-w-2xl mx-auto text-center">
+   446→          <h2 className="text-2xl sm:text-3xl font-bold mb-4">Ready to forge your next PRD?</h2>
+   447→          <p className="text-muted-foreground mb-8">Join teams who ship products faster with AI-generated requirements.</p>
+   448→          <Button
+   449→            size="lg"
+   450→            onClick={() => onNavigate('register')}
+   451→            className="bg-amber-600 hover:bg-amber-700 text-white px-8"
+   452→          >
+   453→            Get Started Free <ArrowRight className="ml-2 h-4 w-4" />
+   454→          </Button>
+   455→        </div>
+   456→      </section>
+   457→
+   458→      {/* Footer */}
+   459→      <footer className="border-t border-border py-8 px-4">
+   460→        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
+   461→          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+   462→            <Sparkles className="h-4 w-4 text-amber-500" />
+   463→            <span>PRD Forge &copy; {new Date().getFullYear()}</span>
+   464→          </div>
+   465→          <p className="text-sm text-muted-foreground">AI-powered product requirement documents</p>
+   466→        </div>
+   467→      </footer>
+   468→    </motion.div>
+   469→  )
+   470→}
+   471→
+   472→// ═══════════════════════════════════════════════════════════════════════
+   473→// LOGIN PAGE
+   474→// ═══════════════════════════════════════════════════════════════════════
+   475→
+   476→function LoginPage({ onNavigate }: { onNavigate: (v: AppView) => void }) {
+   477→  const [email, setEmail] = useState('')
+   478→  const [password, setPassword] = useState('')
+   479→  const [showPassword, setShowPassword] = useState(false)
+   480→  const [errors, setErrors] = useState<Record<string, string>>({})
+   481→  const [loading, setLoading] = useState(false)
+   482→  const { setAuth } = useAuthStore()
+   483→
+   484→  const validate = () => {
+   485→    const errs: Record<string, string> = {}
+   486→    if (!email.trim()) errs.email = 'Email is required'
+   487→    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errs.email = 'Invalid email format'
+   488→    if (!password) errs.password = 'Password is required'
+   489→    setErrors(errs)
+   490→    return Object.keys(errs).length === 0
+   491→  }
+   492→
+   493→  const handleSubmit = async (e: React.FormEvent) => {
+   494→    e.preventDefault()
+   495→    if (!validate()) return
+   496→    setLoading(true)
+   497→    try {
+   498→      const data = await authApi.login({ email, password })
+   499→      setAuth(data.user, data.accessToken)
+   500→      toast.success('Welcome back!')
+   501→    } catch (err: any) {
+   502→      toast.error(err.message || 'Login failed')
+   503→    } finally {
+   504→      setLoading(false)
+   505→    }
+   506→  }
+   507→
+   508→  return (
+   509→    <motion.div
+   510→      className="min-h-screen flex items-center justify-center px-4 bg-background"
+   511→      variants={pageVariants}
+   512→      initial="initial"
+   513→      animate="animate"
+   514→      exit="exit"
+   515→    >
+   516→      <Card className="w-full max-w-md">
+   517→        <CardHeader className="text-center pb-2">
+   518→          <div className="flex justify-center mb-3">
+   519→            <div className="h-10 w-10 rounded-lg bg-amber-500/10 flex items-center justify-center">
+   520→              <Sparkles className="h-5 w-5 text-amber-600 dark:text-amber-500" />
+   521→            </div>
+   522→          </div>
+   523→          <CardTitle className="text-2xl">Welcome back</CardTitle>
+   524→          <CardDescription>Sign in to your PRD Forge account</CardDescription>
+   525→        </CardHeader>
+   526→        <CardContent>
+   527→          <form onSubmit={handleSubmit} className="space-y-4">
+   528→            <div className="space-y-2">
+   529→              <Label htmlFor="email">Email</Label>
+   530→              <div className="relative">
+   531→                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+   532→                <Input
+   533→                  id="email"
+   534→                  type="email"
+   535→                  placeholder="you@example.com"
+   536→                  value={email}
+   537→                  onChange={(e) => setEmail(e.target.value)}
+   538→                  className="pl-9"
+   539→                />
+   540→              </div>
+   541→              {errors.email && <p className="text-xs text-destructive">{errors.email}</p>}
+   542→            </div>
+   543→            <div className="space-y-2">
+   544→              <Label htmlFor="password">Password</Label>
+   545→              <div className="relative">
+   546→                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+   547→                <Input
+   548→                  id="password"
+   549→                  type={showPassword ? 'text' : 'password'}
+   550→                  placeholder="••••••••"
+   551→                  value={password}
+   552→                  onChange={(e) => setPassword(e.target.value)}
+   553→                  className="pl-9 pr-9"
+   554→                />
+   555→                <Button
+   556→                  type="button"
+   557→                  variant="ghost"
+   558→                  size="icon"
+   559→                  className="absolute right-0 top-0 h-full px-3"
+   560→                  onClick={() => setShowPassword(!showPassword)}
+   561→                >
+   562→                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+   563→                </Button>
+   564→              </div>
+   565→              {errors.password && <p className="text-xs text-destructive">{errors.password}</p>}
+   566→            </div>
+   567→            <Button type="submit" className="w-full bg-amber-600 hover:bg-amber-700 text-white" disabled={loading}>
+   568→              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+   569→              Sign In
+   570→            </Button>
+   571→          </form>
+   572→        </CardContent>
+   573→        <CardFooter className="justify-center">
+   574→          <p className="text-sm text-muted-foreground">
+   575→            Don&apos;t have an account?{' '}
+   576→            <button onClick={() => onNavigate('register')} className="text-amber-600 dark:text-amber-500 hover:underline font-medium">
+   577→              Sign up
+   578→            </button>
+   579→          </p>
+   580→        </CardFooter>
+   581→      </Card>
+   582→    </motion.div>
+   583→  )
+   584→}
+   585→
+   586→// ═══════════════════════════════════════════════════════════════════════
+   587→// REGISTER PAGE
+   588→// ═══════════════════════════════════════════════════════════════════════
+   589→
+   590→function RegisterPage({ onNavigate }: { onNavigate: (v: AppView) => void }) {
+   591→  const [name, setName] = useState('')
+   592→  const [email, setEmail] = useState('')
+   593→  const [password, setPassword] = useState('')
+   594→  const [confirmPassword, setConfirmPassword] = useState('')
+   595→  const [showPassword, setShowPassword] = useState(false)
+   596→  const [errors, setErrors] = useState<Record<string, string>>({})
+   597→  const [loading, setLoading] = useState(false)
+   598→  const { setAuth } = useAuthStore()
+   599→
+   600→  const validate = () => {
+   601→    const errs: Record<string, string> = {}
+   602→    if (!name.trim()) errs.name = 'Name is required'
+   603→    if (!email.trim()) errs.email = 'Email is required'
+   604→    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errs.email = 'Invalid email format'
+   605→    if (!password) errs.password = 'Password is required'
+   606→    else if (password.length < 8) errs.password = 'Password must be at least 8 characters'
+   607→    if (password !== confirmPassword) errs.confirmPassword = 'Passwords do not match'
+   608→    setErrors(errs)
+   609→    return Object.keys(errs).length === 0
+   610→  }
+   611→
+   612→  const handleSubmit = async (e: React.FormEvent) => {
+   613→    e.preventDefault()
+   614→    if (!validate()) return
+   615→    setLoading(true)
+   616→    try {
+   617→      const data = await authApi.register({ email, password, name })
+   618→      setAuth(data.user, data.accessToken)
+   619→      toast.success('Account created! Welcome to PRD Forge.')
+   620→    } catch (err: any) {
+   621→      toast.error(err.message || 'Registration failed')
+   622→    } finally {
+   623→      setLoading(false)
+   624→    }
+   625→  }
+   626→
+   627→  return (
+   628→    <motion.div
+   629→      className="min-h-screen flex items-center justify-center px-4 py-12 bg-background"
+   630→      variants={pageVariants}
+   631→      initial="initial"
+   632→      animate="animate"
+   633→      exit="exit"
+   634→    >
+   635→      <Card className="w-full max-w-md">
+   636→        <CardHeader className="text-center pb-2">
+   637→          <div className="flex justify-center mb-3">
+   638→            <div className="h-10 w-10 rounded-lg bg-amber-500/10 flex items-center justify-center">
+   639→              <Sparkles className="h-5 w-5 text-amber-600 dark:text-amber-500" />
+   640→            </div>
+   641→          </div>
+   642→          <CardTitle className="text-2xl">Create an account</CardTitle>
+   643→          <CardDescription>Start generating PRDs with AI today</CardDescription>
+   644→        </CardHeader>
+   645→        <CardContent>
+   646→          <form onSubmit={handleSubmit} className="space-y-4">
+   647→            <div className="space-y-2">
+   648→              <Label htmlFor="name">Full Name</Label>
+   649→              <div className="relative">
+   650→                <User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+   651→                <Input
+   652→                  id="name"
+   653→                  placeholder="Jane Smith"
+   654→                  value={name}
+   655→                  onChange={(e) => setName(e.target.value)}
+   656→                  className="pl-9"
+   657→                />
+   658→              </div>
+   659→              {errors.name && <p className="text-xs text-destructive">{errors.name}</p>}
+   660→            </div>
+   661→            <div className="space-y-2">
+   662→              <Label htmlFor="reg-email">Email</Label>
+   663→              <div className="relative">
+   664→                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+   665→                <Input
+   666→                  id="reg-email"
+   667→                  type="email"
+   668→                  placeholder="you@example.com"
+   669→                  value={email}
+   670→                  onChange={(e) => setEmail(e.target.value)}
+   671→                  className="pl-9"
+   672→                />
+   673→              </div>
+   674→              {errors.email && <p className="text-xs text-destructive">{errors.email}</p>}
+   675→            </div>
+   676→            <div className="space-y-2">
+   677→              <Label htmlFor="reg-password">Password</Label>
+   678→              <div className="relative">
+   679→                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+   680→                <Input
+   681→                  id="reg-password"
+   682→                  type={showPassword ? 'text' : 'password'}
+   683→                  placeholder="••••••••"
+   684→                  value={password}
+   685→                  onChange={(e) => setPassword(e.target.value)}
+   686→                  className="pl-9 pr-9"
+   687→                />
+   688→                <Button
+   689→                  type="button"
+   690→                  variant="ghost"
+   691→                  size="icon"
+   692→                  className="absolute right-0 top-0 h-full px-3"
+   693→                  onClick={() => setShowPassword(!showPassword)}
+   694→                >
+   695→                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+   696→                </Button>
+   697→              </div>
+   698→              {errors.password && <p className="text-xs text-destructive">{errors.password}</p>}
+   699→            </div>
+   700→            <div className="space-y-2">
+   701→              <Label htmlFor="confirm-password">Confirm Password</Label>
+   702→              <div className="relative">
+   703→                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+   704→                <Input
+   705→                  id="confirm-password"
+   706→                  type={showPassword ? 'text' : 'password'}
+   707→                  placeholder="••••••••"
+   708→                  value={confirmPassword}
+   709→                  onChange={(e) => setConfirmPassword(e.target.value)}
+   710→                  className="pl-9"
+   711→                />
+   712→              </div>
+   713→              {errors.confirmPassword && <p className="text-xs text-destructive">{errors.confirmPassword}</p>}
+   714→            </div>
+   715→            <Button type="submit" className="w-full bg-amber-600 hover:bg-amber-700 text-white" disabled={loading}>
+   716→              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+   717→              Create Account
+   718→            </Button>
+   719→          </form>
+   720→        </CardContent>
+   721→        <CardFooter className="justify-center">
+   722→          <p className="text-sm text-muted-foreground">
+   723→            Already have an account?{' '}
+   724→            <button onClick={() => onNavigate('login')} className="text-amber-600 dark:text-amber-500 hover:underline font-medium">
+   725→              Sign in
+   726→            </button>
+   727→          </p>
+   728→        </CardFooter>
+   729→      </Card>
+   730→    </motion.div>
+   731→  )
+   732→}
+   733→
+   734→// ═══════════════════════════════════════════════════════════════════════
+   735→// APP SIDEBAR
+   736→// ═══════════════════════════════════════════════════════════════════════
+   737→
+   738→function AppSidebar({
+   739→  nav, onNav, user, onLogout
+   740→}: {
+   741→  nav: SidebarNav
+   742→  onNav: (n: SidebarNav) => void
+   743→  user: { name: string | null; email: string; role: string } | null
+   744→  onLogout: () => void
+   745→}) {
+   746→  const navItems: { id: SidebarNav; label: string; icon: React.ElementType }[] = [
+   747→    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+   748→    { id: 'projects', label: 'Projects', icon: FolderKanban },
+   749→    { id: 'skills', label: 'Skills', icon: Wrench },
+   750→    { id: 'settings', label: 'Settings', icon: Settings },
+   751→  ]
+   752→
+   753→  return (
+   754→    <div className="flex flex-col h-full">
+   755→      {/* Logo */}
+   756→      <div className="flex items-center gap-2 px-5 h-16 border-b border-border flex-shrink-0">
+   757→        <Sparkles className="h-6 w-6 text-amber-500" />
+   758→        <span className="font-bold text-lg">PRD Forge</span>
+   759→      </div>
+   760→
+   761→      {/* Nav */}
+   762→      <nav className="flex-1 py-4 px-3 space-y-1">
+   763→        {navItems.map((item) => (
+   764→          <Button
+   765→            key={item.id}
+   766→            variant={nav === item.id ? 'secondary' : 'ghost'}
+   767→            className="w-full justify-start gap-3 h-10 px-3"
+   768→            onClick={() => onNav(item.id)}
+   769→          >
+   770→            <item.icon className="h-4 w-4" />
+   771→            {item.label}
+   772→          </Button>
+   773→        ))}
+   774→      </nav>
+   775→
+   776→      {/* User */}
+   777→      <div className="border-t border-border p-4">
+   778→        <div className="flex items-center gap-3 mb-3">
+   779→          <Avatar className="h-9 w-9">
+   780→            <AvatarFallback className="bg-amber-500/10 text-amber-600 dark:text-amber-500 text-sm font-medium">
+   781→              {user?.name?.charAt(0)?.toUpperCase() || user?.email.charAt(0).toUpperCase() || 'U'}
+   782→            </AvatarFallback>
+   783→          </Avatar>
+   784→          <div className="flex-1 min-w-0">
+   785→            <p className="text-sm font-medium truncate">{user?.name || 'User'}</p>
+   786→            <p className="text-xs text-muted-foreground truncate">{user?.email}</p>
+   787→          </div>
+   788→        </div>
+   789→        <Button variant="ghost" size="sm" className="w-full justify-start gap-2 text-muted-foreground h-8" onClick={onLogout}>
+   790→          <LogOut className="h-3.5 w-3.5" />
+   791→          Sign Out
+   792→        </Button>
+   793→      </div>
+   794→    </div>
+   795→  )
+   796→}
+   797→
+   798→// ═══════════════════════════════════════════════════════════════════════
+   799→// DASHBOARD VIEW
+   800→// ═══════════════════════════════════════════════════════════════════════
+   801→
+   802→function DashboardView({
+   803→  onNewProject, onSelectProject, newProjectOpen, onNewProjectOpenChange
+   804→}: {
+   805→  onNewProject: () => void
+   806→  onSelectProject: (id: string) => void
+   807→  newProjectOpen: boolean
+   808→  onNewProjectOpenChange: (open: boolean) => void
+   809→}) {
+   810→  const queryClient = useQueryClient()
+   811→  const user = useAuthStore((s) => s.user)
+   812→
+   813→  const { data: projects = [], isLoading: projectsLoading } = useQuery({
+   814→    queryKey: ['projects'],
+   815→    queryFn: () => projectsApi.list(),
+   816→  })
+   817→
+   818→  const { data: stats } = useQuery({
+   819→    queryKey: ['agent-stats'],
+   820→    queryFn: () => agentRunsApi.stats(undefined, 'week'),
+   821→  })
+   822→
+   823→  const createProject = useMutation({
+   824→    mutationFn: (data: { name: string; description?: string; mode?: string }) =>
+   825→      projectsApi.create({ workspaceId: 'default', name: data.name, description: data.description, mode: data.mode as any }),
+   826→    onSuccess: () => {
+   827→      queryClient.invalidateQueries({ queryKey: ['projects'] })
+   828→      onNewProjectOpenChange(false)
+   829→      toast.success('Project created!')
+   830→    },
+   831→    onError: (err: any) => toast.error(err.message || 'Failed to create project'),
+   832→  })
+   833→
+   834→  const statCards = [
+   835→    {
+   836→      label: 'Total Projects',
+   837→      value: projects.length,
+   838→      icon: FolderKanban,
+   839→      color: 'text-amber-600 dark:text-amber-500',
+   840→      bg: 'bg-amber-500/10',
+   841→    },
+   842→    {
+   843→      label: 'Active PRDs',
+   844→      value: projects.filter((p) => p.status === 'active').length,
+   845→      icon: FileText,
+   846→      color: 'text-emerald-600 dark:text-emerald-500',
+   847→      bg: 'bg-emerald-500/10',
+   848→    },
+   849→    {
+   850→      label: 'AI Runs This Week',
+   851→      value: stats?.totalRuns ?? 0,
+   852→      icon: TrendingUp,
+   853→      color: 'text-amber-600 dark:text-amber-500',
+   854→      bg: 'bg-amber-500/10',
+   855→    },
+   856→    {
+   857→      label: 'Completion Rate',
+   858→      value: stats?.totalRuns ? `${Math.round((stats.completedRuns / stats.totalRuns) * 100)}%` : '—',
+   859→      icon: Zap,
+   860→      color: 'text-emerald-600 dark:text-emerald-500',
+   861→      bg: 'bg-emerald-500/10',
+   862→    },
+   863→  ]
+   864→
+   865→  return (
+   866→    <motion.div
+   867→      className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full"
+   868→      variants={pageVariants}
+   869→      initial="initial"
+   870→      animate="animate"
+   871→      exit="exit"
+   872→    >
+   873→      {/* Header */}
+   874→      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
+   875→        <div>
+   876→          <h1 className="text-2xl sm:text-3xl font-bold">
+   877→            Welcome back, {user?.name?.split(' ')[0] || 'there'}
+   878→          </h1>
+   879→          <p className="text-muted-foreground mt-1">Here&apos;s what&apos;s happening with your projects.</p>
+   880→        </div>
+   881→        <Button onClick={onNewProject} className="bg-amber-600 hover:bg-amber-700 text-white self-start">
+   882→          <Plus className="h-4 w-4 mr-2" />
+   883→          New Project
+   884→        </Button>
+   885→      </div>
+   886→
+   887→      {/* Stats */}
+   888→      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+   889→        {statCards.map((stat) => (
+   890→          <Card key={stat.label}>
+   891→            <CardContent className="p-4 sm:p-6">
+   892→              <div className="flex items-center justify-between mb-2">
+   893→                <span className="text-sm text-muted-foreground">{stat.label}</span>
+   894→                <div className={`h-8 w-8 rounded-md ${stat.bg} flex items-center justify-center`}>
+   895→                  <stat.icon className={`h-4 w-4 ${stat.color}`} />
+   896→                </div>
+   897→              </div>
+   898→              <p className="text-2xl font-bold">{stat.value}</p>
+   899→            </CardContent>
+   900→          </Card>
+   901→        ))}
+   902→      </div>
+   903→
+   904→      {/* Recent Projects */}
+   905→      <div className="flex items-center justify-between mb-4">
+   906→        <h2 className="text-lg font-semibold">Recent Projects</h2>
+   907→      </div>
+   908→
+   909→      {projectsLoading ? (
+   910→        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+   911→          {[1, 2, 3].map((i) => (
+   912→            <Card key={i}>
+   913→              <CardContent className="p-6">
+   914→                <Skeleton className="h-5 w-3/4 mb-3" />
+   915→                <Skeleton className="h-4 w-full mb-2" />
+   916→                <Skeleton className="h-4 w-1/2" />
+   917→              </CardContent>
+   918→            </Card>
+   919→          ))}
+   920→        </div>
+   921→      ) : projects.length === 0 ? (
+   922→        <Card>
+   923→          <CardContent className="flex flex-col items-center justify-center py-16 text-center">
+   924→            <div className="h-16 w-16 rounded-full bg-muted flex items-center justify-center mb-4">
+   925→              <Inbox className="h-8 w-8 text-muted-foreground" />
+   926→            </div>
+   927→            <h3 className="font-semibold text-lg mb-1">No projects yet</h3>
+   928→            <p className="text-muted-foreground text-sm mb-6 max-w-sm">
+   929→              Create your first project to start generating PRDs with AI assistance.
+   930→            </p>
+   931→            <Button onClick={onNewProject} className="bg-amber-600 hover:bg-amber-700 text-white">
+   932→              <Plus className="h-4 w-4 mr-2" />
+   933→              Create First Project
+   934→            </Button>
+   935→          </CardContent>
+   936→        </Card>
+   937→      ) : (
+   938→        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+   939→          {projects.map((project, i) => (
+   940→            <motion.div
+   941→              key={project.id}
+   942→              initial={{ opacity: 0, y: 16 }}
+   943→              animate={{ opacity: 1, y: 0 }}
+   944→              transition={{ delay: i * 0.05, duration: 0.3 }}
+   945→            >
+   946→              <Card
+   947→                className="cursor-pointer hover:shadow-md transition-all hover:border-amber-500/30 group"
+   948→                onClick={() => onSelectProject(project.id)}
+   949→              >
+   950→                <CardHeader className="pb-3">
+   951→                  <div className="flex items-start justify-between">
+   952→                    <CardTitle className="text-base line-clamp-1 group-hover:text-amber-600 dark:group-hover:text-amber-500 transition-colors">
+   953→                      {project.name}
+   954→                    </CardTitle>
+   955→                    <Badge
+   956→                      variant={project.status === 'active' ? 'default' : 'secondary'}
+   957→                      className={
+   958→                        project.status === 'active'
+   959→                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-500 hover:bg-emerald-500/10'
+   960→                          : ''
+   961→                      }
+   962→                    >
+   963→                      {project.status}
+   964→                    </Badge>
+   965→                  </div>
+   966→                  {project.description && (
+   967→                    <CardDescription className="line-clamp-2">{project.description}</CardDescription>
+   968→                  )}
+   969→                </CardHeader>
+   970→                <CardContent className="pt-0 pb-4">
+   971→                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+   972→                    <div className="flex items-center gap-1.5">
+   973→                      <Code2 className="h-3.5 w-3.5" />
+   974→                      <span className="capitalize">{project.mode}</span>
+   975→                    </div>
+   976→                    <span>{new Date(project.updatedAt).toLocaleDateString()}</span>
+   977→                  </div>
+   978→                </CardContent>
+   979→              </Card>
+   980→            </motion.div>
+   981→          ))}
+   982→        </div>
+   983→      )}
+   984→
+   985→      {/* New Project Dialog */}
+   986→      <NewProjectDialog
+   987→        open={newProjectOpen}
+   988→        onOpenChange={onNewProjectOpenChange}
+   989→        onSubmit={(data) => createProject.mutate(data)}
+   990→        loading={createProject.isPending}
+   991→      />
+   992→    </motion.div>
+   993→  )
+   994→}
+   995→
+   996→// ═══════════════════════════════════════════════════════════════════════
+   997→// NEW PROJECT DIALOG
+   998→// ═══════════════════════════════════════════════════════════════════════
+   999→
+  1000→function NewProjectDialog({
+  1001→  open, onOpenChange, onSubmit, loading
+  1002→}: {
+  1003→  open: boolean
+  1004→  onOpenChange: (open: boolean) => void
+  1005→  onSubmit: (data: { name: string; description?: string; mode?: string }) => void
+  1006→  loading: boolean
+  1007→}) {
+  1008→  const [name, setName] = useState('')
+  1009→  const [description, setDescription] = useState('')
+  1010→  const [mode, setMode] = useState<'non-coder' | 'developer'>('non-coder')
+  1011→  const [error, setError] = useState('')
+  1012→
+  1013→  const handleSubmit = (e: React.FormEvent) => {
+  1014→    e.preventDefault()
+  1015→    if (!name.trim()) { setError('Project name is required'); return }
+  1016→    setError('')
+  1017→    onSubmit({ name: name.trim(), description: description.trim() || undefined, mode })
+  1018→    setName('')
+  1019→    setDescription('')
+  1020→    setMode('non-coder')
+  1021→  }
+  1022→
+  1023→  return (
+  1024→    <Dialog open={open} onOpenChange={onOpenChange}>
+  1025→      <DialogContent className="sm:max-w-md">
+  1026→        <DialogHeader>
+  1027→          <DialogTitle>Create New Project</DialogTitle>
+  1028→          <DialogDescription>Start a new PRD generation project.</DialogDescription>
+  1029→        </DialogHeader>
+  1030→        <form onSubmit={handleSubmit} className="space-y-4">
+  1031→          <div className="space-y-2">
+  1032→            <Label htmlFor="project-name">Project Name *</Label>
+  1033→            <Input
+  1034→              id="project-name"
+  1035→              placeholder="e.g., Mobile Banking App"
+  1036→              value={name}
+  1037→              onChange={(e) => setName(e.target.value)}
+  1038→            />
+  1039→            {error && <p className="text-xs text-destructive">{error}</p>}
+  1040→          </div>
+  1041→          <div className="space-y-2">
+  1042→            <Label htmlFor="project-desc">Description</Label>
+  1043→            <Textarea
+  1044→              id="project-desc"
+  1045→              placeholder="Brief description of the project..."
+  1046→              value={description}
+  1047→              onChange={(e) => setDescription(e.target.value)}
+  1048→              rows={3}
+  1049→            />
+  1050→          </div>
+  1051→          <div className="space-y-2">
+  1052→            <Label>Mode</Label>
+  1053→            <Select value={mode} onValueChange={(v) => setMode(v as 'non-coder' | 'developer')}>
+  1054→              <SelectTrigger>
+  1055→                <SelectValue />
+  1056→              </SelectTrigger>
+  1057→              <SelectContent>
+  1058→                <SelectItem value="non-coder">
+  1059→                  <div className="flex items-center gap-2">
+  1060→                    <MessageSquare className="h-3.5 w-3.5" />
+  1061→                    Non-Coder — Simple language, explains tech concepts
+  1062→                  </div>
+  1063→                </SelectItem>
+  1064→                <SelectItem value="developer">
+  1065→                  <div className="flex items-center gap-2">
+  1066→                    <Code2 className="h-3.5 w-3.5" />
+  1067→                    Developer — Technical depth, assumes coding knowledge
+  1068→                  </div>
+  1069→                </SelectItem>
+  1070→              </SelectContent>
+  1071→            </Select>
+  1072→          </div>
+  1073→          <DialogFooter>
+  1074→            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+  1075→            <Button type="submit" className="bg-amber-600 hover:bg-amber-700 text-white" disabled={loading}>
+  1076→              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+  1077→              Create Project
+  1078→            </Button>
+  1079→          </DialogFooter>
+  1080→        </form>
+  1081→      </DialogContent>
+  1082→    </Dialog>
+  1083→  )
+  1084→}
+  1085→
+  1086→// ═══════════════════════════════════════════════════════════════════════
+  1087→// PROJECT DETAIL VIEW
+  1088→// ═══════════════════════════════════════════════════════════════════════
+  1089→
+  1090→function ProjectDetailView({
+  1091→  projectId, onBack
+  1092→}: {
+  1093→  projectId: string
+  1094→  onBack: () => void
+  1095→}) {
+  1096→  const [activeTab, setActiveTab] = useState('chat')
+  1097→
+  1098→  const { data: project, isLoading: projectLoading } = useQuery({
+  1099→    queryKey: ['project', projectId],
+  1100→    queryFn: () => projectsApi.get(projectId),
+  1101→  })
+  1102→
+  1103→  if (projectLoading) {
+  1104→    return (
+  1105→      <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto">
+  1106→        <Skeleton className="h-8 w-64 mb-6" />
+  1107→        <Skeleton className="h-12 w-full mb-8" />
+  1108→        <div className="space-y-4">
+  1109→          <Skeleton className="h-64 w-full" />
+  1110→        </div>
+  1111→      </div>
+  1112→    )
+  1113→  }
+  1114→
+  1115→  if (!project) {
+  1116→    return (
+  1117→      <div className="p-8 text-center">
+  1118→        <AlertCircle className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+  1119→        <h2 className="text-xl font-semibold mb-2">Project not found</h2>
+  1120→        <Button variant="outline" onClick={onBack}>Go Back</Button>
+  1121→      </div>
+  1122→    )
+  1123→  }
+  1124→
+  1125→  return (
+  1126→    <motion.div
+  1127→      className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full"
+  1128→      variants={pageVariants}
+  1129→      initial="initial"
+  1130→      animate="animate"
+  1131→      exit="exit"
+  1132→    >
+  1133→      {/* Header */}
+  1134→      <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-6">
+  1135→        <Button variant="ghost" size="sm" onClick={onBack} className="self-start -ml-2">
+  1136→          <ChevronLeft className="h-4 w-4 mr-1" />
+  1137→          Back
+  1138→        </Button>
+  1139→      </div>
+  1140→
+  1141→      <div className="mb-6">
+  1142→        <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-1">
+  1143→          <h1 className="text-2xl font-bold">{project.name}</h1>
+  1144→          <div className="flex items-center gap-2">
+  1145→            <Badge variant="outline" className="capitalize">{project.mode}</Badge>
+  1146→            <Badge
+  1147→              variant={project.status === 'active' ? 'default' : 'secondary'}
+  1148→              className={
+  1149→                project.status === 'active'
+  1150→                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-500 hover:bg-emerald-500/10'
+  1151→                  : ''
+  1152→              }
+  1153→            >
+  1154→              {project.status}
+  1155→            </Badge>
+  1156→          </div>
+  1157→        </div>
+  1158→        {project.description && (
+  1159→          <p className="text-muted-foreground">{project.description}</p>
+  1160→        )}
+  1161→      </div>
+  1162→
+  1163→      {/* Tabs */}
+  1164→      <Tabs value={activeTab} onValueChange={setActiveTab}>
+  1165→        <TabsList className="mb-6">
+  1166→          <TabsTrigger value="chat" className="gap-2">
+  1167→            <MessageSquare className="h-4 w-4" />
+  1168→            Chat
+  1169→          </TabsTrigger>
+  1170→          <TabsTrigger value="prd" className="gap-2">
+  1171→            <FileText className="h-4 w-4" />
+  1172→            PRD Document
+  1173→          </TabsTrigger>
+  1174→          <TabsTrigger value="versions" className="gap-2">
+  1175→            <History className="h-4 w-4" />
+  1176→            Versions
+  1177→          </TabsTrigger>
+  1178→          <TabsTrigger value="settings" className="gap-2">
+  1179→            <Settings className="h-4 w-4" />
+  1180→            Settings
+  1181→          </TabsTrigger>
+  1182→        </TabsList>
+  1183→
+  1184→        <TabsContent value="chat">
+  1185→          <ChatTab projectId={projectId} />
+  1186→        </TabsContent>
+  1187→        <TabsContent value="prd">
+  1188→          <PrdTab projectId={projectId} />
+  1189→        </TabsContent>
+  1190→        <TabsContent value="versions">
+  1191→          <VersionsTab projectId={projectId} />
+  1192→        </TabsContent>
+  1193→        <TabsContent value="settings">
+  1194→          <ProjectSettingsTab projectId={projectId} project={project} onBack={onBack} />
+  1195→        </TabsContent>
+  1196→      </Tabs>
+  1197→    </motion.div>
+  1198→  )
+  1199→}
+  1200→
+  1201→// ═══════════════════════════════════════════════════════════════════════
+  1202→// CHAT TAB
+  1203→// ═══════════════════════════════════════════════════════════════════════
+  1204→
+  1205→function ChatTab({ projectId }: { projectId: string }) {
+  1206→  const queryClient = useQueryClient()
+  1207→  const [message, setMessage] = useState('')
+  1208→  const [isSending, setIsSending] = useState(false)
+  1209→  const [isGenerating, setIsGenerating] = useState(false)
+  1210→  const scrollRef = useRef<HTMLDivElement>(null)
+  1211→  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  1212→
+  1213→  const { data: messages = [], isLoading: messagesLoading } = useQuery({
+  1214→    queryKey: ['messages', projectId],
+  1215→    queryFn: () => chatApi.getMessages(projectId),
+  1216→  })
+  1217→
+  1218→  const sendMessage = useMutation({
+  1219→    mutationFn: (msg: string) => chatApi.send(projectId, { message: msg }),
+  1220→    onSuccess: () => {
+  1221→      queryClient.invalidateQueries({ queryKey: ['messages', projectId] })
+  1222→      setMessage('')
+  1223→      if (textareaRef.current) textareaRef.current.style.height = 'auto'
+  1224→    },
+  1225→    onError: (err: any) => toast.error(err.message || 'Failed to send message'),
+  1226→  })
+  1227→
+  1228→  const generatePrd = useMutation({
+  1229→    mutationFn: () => chatApi.generatePrd(projectId),
+  1230→    onMutate: () => setIsGenerating(true),
+  1231→    onSuccess: () => {
+  1232→      setIsGenerating(false)
+  1233→      queryClient.invalidateQueries({ queryKey: ['messages', projectId] })
+  1234→      queryClient.invalidateQueries({ queryKey: ['prd-versions', projectId] })
+  1235→      toast.success('PRD generated successfully!')
+  1236→    },
+  1237→    onError: (err: any) => {
+  1238→      setIsGenerating(false)
+  1239→      toast.error(err.message || 'Failed to generate PRD')
+  1240→    },
+  1241→  })
+  1242→
+  1243→  useEffect(() => {
+  1244→    if (scrollRef.current) {
+  1245→      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+  1246→    }
+  1247→  }, [messages, isSending, isGenerating])
+  1248→
+  1249→  const handleSend = () => {
+  1250→    const trimmed = message.trim()
+  1251→    if (!trimmed || isSending) return
+  1252→    setIsSending(true)
+  1253→    sendMessage.mutate(trimmed, {
+  1254→      onSettled: () => setIsSending(false),
+  1255→    })
+  1256→  }
+  1257→
+  1258→  const handleKeyDown = (e: React.KeyboardEvent) => {
+  1259→    if (e.key === 'Enter' && !e.shiftKey) {
+  1260→      e.preventDefault()
+  1261→      handleSend()
+  1262→    }
+  1263→  }
+  1264→
+  1265→  const canGeneratePrd = messages.filter((m) => m.role === 'user').length >= 2
+  1266→
+  1267→  return (
+  1268→    <Card className="overflow-hidden">
+  1269→      {/* Messages */}
+  1270→      <div ref={scrollRef} className="h-[500px] overflow-y-auto custom-scrollbar p-4 sm:p-6 space-y-4">
+  1271→        {messagesLoading ? (
+  1272→          <div className="space-y-4">
+  1273→            {[1, 2, 3].map((i) => (
+  1274→              <div key={i} className={`flex gap-3 ${i % 2 === 0 ? 'justify-end' : ''}`}>
+  1275→                <Skeleton className="h-16 w-64 max-w-[80%] rounded-2xl" />
+  1276→              </div>
+  1277→            ))}
+  1278→          </div>
+  1279→        ) : messages.length === 0 ? (
+  1280→          <div className="flex flex-col items-center justify-center h-full text-center">
+  1281→            <div className="h-16 w-16 rounded-full bg-muted flex items-center justify-center mb-4">
+  1282→              <Bot className="h-8 w-8 text-muted-foreground" />
+  1283→            </div>
+  1284→            <h3 className="font-semibold text-lg mb-2">Start a conversation</h3>
+  1285→            <p className="text-muted-foreground text-sm max-w-md">
+  1286→              Describe your product idea and the AI will ask targeted questions to understand your requirements.
+  1287→            </p>
+  1288→          </div>
+  1289→        ) : (
+  1290→          messages.map((msg) => (
+  1291→            <motion.div
+  1292→              key={msg.id}
+  1293→              initial={{ opacity: 0, y: 8 }}
+  1294→              animate={{ opacity: 1, y: 0 }}
+  1295→              transition={{ duration: 0.2 }}
+  1296→              className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : ''}`}
+  1297→            >
+  1298→              {msg.role === 'assistant' && (
+  1299→                <div className="flex-shrink-0 h-8 w-8 rounded-full bg-amber-500/10 flex items-center justify-center mt-1">
+  1300→                  <Bot className="h-4 w-4 text-amber-600 dark:text-amber-500" />
+  1301→                </div>
+  1302→              )}
+  1303→              <div
+  1304→                className={`max-w-[80%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+  1305→                  msg.role === 'user'
+  1306→                    ? 'bg-amber-600 text-white rounded-br-md'
+  1307→                    : 'bg-muted rounded-bl-md'
+  1308→                }`}
+  1309→              >
+  1310→                <div className="whitespace-pre-wrap">{msg.content}</div>
+  1311→                <p className={`text-[10px] mt-1.5 ${msg.role === 'user' ? 'text-amber-100' : 'text-muted-foreground'}`}>
+  1312→                  {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+  1313→                </p>
+  1314→              </div>
+  1315→            </motion.div>
+  1316→          ))
+  1317→        )}
+  1318→
+  1319→        {/* Typing indicator */}
+  1320→        {(isSending || isGenerating) && (
+  1321→          <div className="flex gap-3">
+  1322→            <div className="flex-shrink-0 h-8 w-8 rounded-full bg-amber-500/10 flex items-center justify-center mt-1">
+  1323→              <Bot className="h-4 w-4 text-amber-600 dark:text-amber-500" />
+  1324→            </div>
+  1325→            <div className="bg-muted rounded-2xl rounded-bl-md px-4 py-3">
+  1326→              <div className="flex gap-1.5 items-center h-4">
+  1327→                <div className="h-2 w-2 rounded-full bg-muted-foreground/50 typing-dot-1" />
+  1328→                <div className="h-2 w-2 rounded-full bg-muted-foreground/50 typing-dot-2" />
+  1329→                <div className="h-2 w-2 rounded-full bg-muted-foreground/50 typing-dot-3" />
+  1330→              </div>
+  1331→            </div>
+  1332→          </div>
+  1333→        )}
+  1334→      </div>
+  1335→
+  1336→      {/* Generate PRD CTA */}
+  1337→      {canGeneratePrd && !isGenerating && (
+  1338→        <div className="px-4 sm:px-6 py-3 border-t border-border bg-amber-500/5">
+  1339→          <div className="flex items-center justify-between max-w-6xl mx-auto">
+  1340→            <p className="text-sm text-muted-foreground">
+  1341→              You&apos;ve shared enough context. Ready to generate your PRD?
+  1342→            </p>
+  1343→            <Button
+  1344→              size="sm"
+  1345→              onClick={() => generatePrd.mutate()}
+  1346→              className="bg-amber-600 hover:bg-amber-700 text-white"
+  1347→            >
+  1348→              <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+  1349→              Generate PRD
+  1350→            </Button>
+  1351→          </div>
+  1352→        </div>
+  1353→      )}
+  1354→
+  1355→      {/* Input */}
+  1356→      <div className="border-t border-border p-4">
+  1357→        <div className="flex gap-3 items-end">
+  1358→          <div className="flex-1 relative">
+  1359→            <Textarea
+  1360→              ref={textareaRef}
+  1361→              placeholder="Describe your product idea..."
+  1362→              value={message}
+  1363→              onChange={(e) => {
+  1364→                setMessage(e.target.value)
+  1365→                e.target.style.height = 'auto'
+  1366→                e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px'
+  1367→              }}
+  1368→              onKeyDown={handleKeyDown}
+  1369→              rows={1}
+  1370→              className="resize-none min-h-[44px] max-h-[120px] pr-12"
+  1371→            />
+  1372→          </div>
+  1373→          <Button
+  1374→            size="icon"
+  1375→            className="h-11 w-11 flex-shrink-0 bg-amber-600 hover:bg-amber-700 text-white"
+  1376→            onClick={handleSend}
+  1377→            disabled={!message.trim() || isSending}
+  1378→          >
+  1379→            <Send className="h-4 w-4" />
+  1380→          </Button>
+  1381→        </div>
+  1382→      </div>
+  1383→    </Card>
+  1384→  )
+  1385→}
+  1386→
+  1387→// ═══════════════════════════════════════════════════════════════════════
+  1388→// PRD DOCUMENT TAB
+  1389→// ═══════════════════════════════════════════════════════════════════════
+  1390→
+  1391→function PrdTab({ projectId }: { projectId: string }) {
+  1392→  const queryClient = useQueryClient()
+  1393→
+  1394→  const { data: versions = [], isLoading } = useQuery({
+  1395→    queryKey: ['prd-versions', projectId],
+  1396→    queryFn: () => prdApi.versions(projectId),
+  1397→  })
+  1398→
+  1399→  const latestVersion = versions.length > 0 ? versions.reduce((a, b) => a.version > b.version ? a : b) : null
+  1400→
+  1401→  const shareMutation = useMutation({
+  1402→    mutationFn: () => {
+  1403→      if (!latestVersion) throw new Error('No PRD to share')
+  1404→      return prdApi.share(latestVersion.id)
+  1405→    },
+  1406→    onSuccess: (data) => {
+  1407→      navigator.clipboard.writeText(`${window.location.origin}/shared/${data.token}`)
+  1408→      toast.success('Share link copied to clipboard!')
+  1409→    },
+  1410→    onError: (err: any) => toast.error(err.message || 'Failed to share'),
+  1411→  })
+  1412→
+  1413→  let techStack: any[] = []
+  1414→  let dbSchema: any[] = []
+  1415→  let erdData: any = null
+  1416→
+  1417→  if (latestVersion?.techStack) {
+  1418→    try { techStack = JSON.parse(latestVersion.techStack) } catch { /* ignore */ }
+  1419→  }
+  1420→  if (latestVersion?.dbSchema) {
+  1421→    try { dbSchema = JSON.parse(latestVersion.dbSchema) } catch { /* ignore */ }
+  1422→  }
+  1423→  if (latestVersion?.erdData) {
+  1424→    try { erdData = JSON.parse(latestVersion.erdData) } catch { /* ignore */ }
+  1425→  }
+  1426→
+  1427→  if (isLoading) {
+  1428→    return (
+  1429→      <Card>
+  1430→        <CardContent className="p-6 space-y-4">
+  1431→          <Skeleton className="h-8 w-1/3" />
+  1432→          <Skeleton className="h-4 w-full" />
+  1433→          <Skeleton className="h-4 w-2/3" />
+  1434→          <Skeleton className="h-4 w-5/6" />
+  1435→          <Skeleton className="h-64 w-full" />
+  1436→        </CardContent>
+  1437→      </Card>
+  1438→    )
+  1439→  }
+  1440→
+  1441→  if (!latestVersion) {
+  1442→    return (
+  1443→      <Card>
+  1444→        <CardContent className="flex flex-col items-center justify-center py-20 text-center">
+  1445→          <div className="h-16 w-16 rounded-full bg-muted flex items-center justify-center mb-4">
+  1446→            <FileText className="h-8 w-8 text-muted-foreground" />
+  1447→          </div>
+  1448→          <h3 className="font-semibold text-lg mb-2">No PRD generated yet</h3>
+  1449→          <p className="text-muted-foreground text-sm max-w-md">
+  1450→            Start chatting about your project idea first. Once you&apos;ve provided enough context,
+  1451→            you can generate a comprehensive PRD document.
+  1452→          </p>
+  1453→        </CardContent>
+  1454→      </Card>
+  1455→    )
+  1456→  }
+  1457→
+  1458→  return (
+  1459→    <div className="space-y-6">
+  1460→      {/* PRD Header */}
+  1461→      <Card>
+  1462→        <CardContent className="p-6">
+  1463→          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+  1464→            <div>
+  1465→              <h2 className="text-xl font-bold mb-1">{latestVersion.title}</h2>
+  1466→              <p className="text-sm text-muted-foreground">
+  1467→                Version {latestVersion.version} · {new Date(latestVersion.createdAt).toLocaleDateString()}
+  1468→              </p>
+  1469→              {latestVersion.summary && (
+  1470→                <p className="text-sm text-muted-foreground mt-2 max-w-2xl">{latestVersion.summary}</p>
+  1471→              )}
+  1472→            </div>
+  1473→            <Button variant="outline" size="sm" onClick={() => shareMutation.mutate()} disabled={shareMutation.isPending}>
+  1474→              <Share2 className="h-4 w-4 mr-2" />
+  1475→              {shareMutation.isPending ? 'Copying...' : 'Share PRD'}
+  1476→            </Button>
+  1477→          </div>
+  1478→        </CardContent>
+  1479→      </Card>
+  1480→
+  1481→      {/* Tech Stack Cards */}
+  1482→      {techStack.length > 0 && (
+  1483→        <Card>
+  1484→          <CardHeader className="pb-3">
+  1485→            <CardTitle className="text-base flex items-center gap-2">
+  1486→              <Cpu className="h-4 w-4 text-amber-500" />
+  1487→              Recommended Tech Stack
+  1488→            </CardTitle>
+  1489→          </CardHeader>
+  1490→          <CardContent>
+  1491→            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+  1492→              {techStack.map((item: any, i: number) => (
+  1493→                <div key={i} className="rounded-lg border border-border p-3">
+  1494→                  <p className="font-medium text-sm">{item.category || item.name}</p>
+  1495→                  <p className="text-xs text-muted-foreground mt-0.5">{item.technology || item.value || item.description}</p>
+  1496→                </div>
+  1497→              ))}
+  1498→            </div>
+  1499→          </CardContent>
+  1500→        </Card>
+  1501→      )}
+  1502→
+  1503→      {/* DB Schema Table */}
+  1504→      {dbSchema.length > 0 && (
+  1505→        <Card>
+  1506→          <CardHeader className="pb-3">
+  1507→            <CardTitle className="text-base flex items-center gap-2">
+  1508→              <Database className="h-4 w-4 text-amber-500" />
+  1509→              Database Schema
+  1510→            </CardTitle>
+  1511→          </CardHeader>
+  1512→          <CardContent className="p-0">
+  1513→            <div className="overflow-x-auto">
+  1514→              <Table>
+  1515→                <TableHeader>
+  1516→                  <TableRow>
+  1517→                    <TableHead>Table</TableHead>
+  1518→                    <TableHead>Column</TableHead>
+  1519→                    <TableHead>Type</TableHead>
+  1520→                    <TableHead className="hidden sm:table-cell">Constraints</TableHead>
+  1521→                  </TableRow>
+  1522→                </TableHeader>
+  1523→                <TableBody>
+  1524→                  {dbSchema.map((table: any, i: number) =>
+  1525→                    (table.columns || []).map((col: any, j: number) => (
+  1526→                      <TableRow key={`${i}-${j}`}>
+  1527→                        {j === 0 && (
+  1528→                          <TableCell rowSpan={(table.columns || []).length} className="font-medium">
+  1529→                            {table.name || table.tableName}
+  1530→                          </TableCell>
+  1531→                        )}
+  1532→                        <TableCell className="font-mono text-xs">{col.name || col.field}</TableCell>
+  1533→                        <TableCell className="font-mono text-xs">{col.type || col.dataType}</TableCell>
+  1534→                        <TableCell className="hidden sm:table-cell text-xs text-muted-foreground">
+  1535→                          {(col.constraints || col.key || []).join(', ') || '—'}
+  1536→                        </TableCell>
+  1537→                      </TableRow>
+  1538→                    ))
+  1539→                  )}
+  1540→                </TableBody>
+  1541→              </Table>
+  1542→            </div>
+  1543→          </CardContent>
+  1544→        </Card>
+  1545→      )}
+  1546→
+  1547→      {/* ERD Data */}
+  1548→      {erdData && (
+  1549→        <Card>
+  1550→          <CardHeader className="pb-3">
+  1551→            <CardTitle className="text-base flex items-center gap-2">
+  1552→              <Network className="h-4 w-4 text-amber-500" />
+  1553→              Entity Relationship Diagram
+  1554→            </CardTitle>
+  1555→          </CardHeader>
+  1556→          <CardContent>
+  1557→            <div className="rounded-lg border border-border bg-muted/30 p-6 text-center">
+  1558→              <Network className="h-12 w-12 text-muted-foreground mx-auto mb-3" />
+  1559→              <p className="text-sm text-muted-foreground">ERD visualization data available</p>
+  1560→              <p className="text-xs text-muted-foreground mt-1">
+  1561→                {Array.isArray(erdData.entities)
+  1562→                  ? `${erdData.entities.length} entities, ${erdData.relationships?.length || 0} relationships`
+  1563→                  : 'Structured relationship data detected'}
+  1564→              </p>
+  1565→            </div>
+  1566→          </CardContent>
+  1567→        </Card>
+  1568→      )}
+  1569→
+  1570→      {/* Full PRD Content */}
+  1571→      <Card>
+  1572→        <CardHeader className="pb-3">
+  1573→          <CardTitle className="text-base">Full PRD Document</CardTitle>
+  1574→        </CardHeader>
+  1575→        <CardContent>
+  1576→          <div className="markdown-content">
+  1577→            <ReactMarkdown>{latestVersion.content}</ReactMarkdown>
+  1578→          </div>
+  1579→        </CardContent>
+  1580→      </Card>
+  1581→    </div>
+  1582→  )
+  1583→}
+  1584→
+  1585→// ═══════════════════════════════════════════════════════════════════════
+  1586→// VERSIONS TAB
+  1587→// ═══════════════════════════════════════════════════════════════════════
+  1588→
+  1589→function VersionsTab({ projectId }: { projectId: string }) {
+  1590→  const [selectedVersion, setSelectedVersion] = useState<PrdVersion | null>(null)
+  1591→
+  1592→  const { data: versions = [], isLoading } = useQuery({
+  1593→    queryKey: ['prd-versions', projectId],
+  1594→    queryFn: () => prdApi.versions(projectId),
+  1595→  })
+  1596→
+  1597→  if (isLoading) {
+  1598→    return (
+  1599→      <div className="space-y-3">
+  1600→        {[1, 2, 3].map((i) => (
+  1601→          <Skeleton key={i} className="h-16 w-full" />
+  1602→        ))}
+  1603→      </div>
+  1604→    )
+  1605→  }
+  1606→
+  1607→  if (versions.length === 0) {
+  1608→    return (
+  1609→      <Card>
+  1610→        <CardContent className="flex flex-col items-center justify-center py-16 text-center">
+  1611→          <GitBranch className="h-12 w-12 text-muted-foreground mb-4" />
+  1612→          <h3 className="font-semibold text-lg mb-2">No versions yet</h3>
+  1613→          <p className="text-muted-foreground text-sm">Generate a PRD from the Chat tab to create your first version.</p>
+  1614→        </CardContent>
+  1615→      </Card>
+  1616→    )
+  1617→  }
+  1618→
+  1619→  return (
+  1620→    <div className="space-y-4">
+  1621→      <div className="flex items-center justify-between">
+  1622→        <h3 className="font-semibold">Version History</h3>
+  1623→        <p className="text-sm text-muted-foreground">{versions.length} version{versions.length !== 1 ? 's' : ''}</p>
+  1624→      </div>
+  1625→
+  1626→      <div className="space-y-2">
+  1627→        {versions.sort((a, b) => b.version - a.version).map((v) => (
+  1628→          <Card
+  1629→            key={v.id}
+  1630→            className="cursor-pointer hover:shadow-sm transition-shadow"
+  1631→            onClick={() => setSelectedVersion(selectedVersion?.id === v.id ? null : v)}
+  1632→          >
+  1633→            <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+  1634→              <div className="flex items-center gap-3 flex-1 min-w-0">
+  1635→                <div className="flex-shrink-0 h-10 w-10 rounded-lg bg-amber-500/10 flex items-center justify-center">
+  1636→                  <GitBranch className="h-5 w-5 text-amber-600 dark:text-amber-500" />
+  1637→                </div>
+  1638→                <div className="min-w-0">
+  1639→                  <p className="font-medium text-sm truncate">v{v.version} — {v.title}</p>
+  1640→                  <p className="text-xs text-muted-foreground">
+  1641→                    {new Date(v.createdAt).toLocaleDateString()} · {new Date(v.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+  1642→                  </p>
+  1643→                </div>
+  1644→              </div>
+  1645→              <Badge
+  1646→                variant={v.status === 'published' ? 'default' : 'secondary'}
+  1647→                className={
+  1648→                  v.status === 'published'
+  1649→                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-500 hover:bg-emerald-500/10 flex-shrink-0'
+  1650→                    : 'flex-shrink-0'
+  1651→                }
+  1652→              >
+  1653→                {v.status}
+  1654→              </Badge>
+  1655→            </CardContent>
+  1656→          </Card>
+  1657→        ))}
+  1658→      </div>
+  1659→
+  1660→      {/* Version Detail */}
+  1661→      <AnimatePresence>
+  1662→        {selectedVersion && (
+  1663→          <motion.div
+  1664→            initial={{ opacity: 0, height: 0 }}
+  1665→            animate={{ opacity: 1, height: 'auto' }}
+  1666→            exit={{ opacity: 0, height: 0 }}
+  1667→            className="overflow-hidden"
+  1668→          >
+  1669→            <Card className="mt-4">
+  1670→              <CardHeader>
+  1671→                <CardTitle className="text-base">Version {selectedVersion.version} Content</CardTitle>
+  1672→                <CardDescription>{selectedVersion.title}</CardDescription>
+  1673→              </CardHeader>
+  1674→              <CardContent>
+  1675→                <div className="markdown-content max-h-96 overflow-y-auto custom-scrollbar">
+  1676→                  <ReactMarkdown>{selectedVersion.content}</ReactMarkdown>
+  1677→                </div>
+  1678→              </CardContent>
+  1679→            </Card>
+  1680→          </motion.div>
+  1681→        )}
+  1682→      </AnimatePresence>
+  1683→
+  1684→      {versions.length >= 2 && (
+  1685→        <p className="text-xs text-muted-foreground text-center pt-2">
+  1686→          💡 Tip: Compare versions by clicking on each to view their content side by side.
+  1687→        </p>
+  1688→      )}
+  1689→    </div>
+  1690→  )
+  1691→}
+  1692→
+  1693→// ═══════════════════════════════════════════════════════════════════════
+  1694→// PROJECT SETTINGS TAB
+  1695→// ═══════════════════════════════════════════════════════════════════════
+  1696→
+  1697→function ProjectSettingsTab({
+  1698→  projectId, project, onBack
+  1699→}: {
+  1700→  projectId: string
+  1701→  project: Project
+  1702→  onBack: () => void
+  1703→}) {
+  1704→  const queryClient = useQueryClient()
+  1705→  const [name, setName] = useState(project.name)
+  1706→  const [description, setDescription] = useState(project.description || '')
+  1707→  const [mode, setMode] = useState<'non-coder' | 'developer'>(project.mode as any)
+  1708→
+  1709→  const updateProject = useMutation({
+  1710→    mutationFn: (data: Partial<Project>) => projectsApi.update(projectId, data),
+  1711→    onSuccess: () => {
+  1712→      queryClient.invalidateQueries({ queryKey: ['project', projectId] })
+  1713→      queryClient.invalidateQueries({ queryKey: ['projects'] })
+  1714→      toast.success('Project updated!')
+  1715→    },
+  1716→    onError: (err: any) => toast.error(err.message || 'Failed to update'),
+  1717→  })
+  1718→
+  1719→  const deleteProject = useMutation({
+  1720→    mutationFn: () => projectsApi.delete(projectId),
+  1721→    onSuccess: () => {
+  1722→      queryClient.invalidateQueries({ queryKey: ['projects'] })
+  1723→      toast.success('Project deleted')
+  1724→      onBack()
+  1725→    },
+  1726→    onError: (err: any) => toast.error(err.message || 'Failed to delete'),
+  1727→  })
+  1728→
+  1729→  const handleSave = (e: React.FormEvent) => {
+  1730→    e.preventDefault()
+  1731→    updateProject.mutate({ name: name.trim(), description: description.trim() || undefined, mode })
+  1732→  }
+  1733→
+  1734→  return (
+  1735→    <div className="space-y-6 max-w-2xl">
+  1736→      <Card>
+  1737→        <CardHeader>
+  1738→          <CardTitle className="text-base">Project Settings</CardTitle>
+  1739→          <CardDescription>Update your project details and configuration.</CardDescription>
+  1740→        </CardHeader>
+  1741→        <CardContent>
+  1742→          <form onSubmit={handleSave} className="space-y-4">
+  1743→            <div className="space-y-2">
+  1744→              <Label htmlFor="edit-name">Project Name</Label>
+  1745→              <Input id="edit-name" value={name} onChange={(e) => setName(e.target.value)} />
+  1746→            </div>
+  1747→            <div className="space-y-2">
+  1748→              <Label htmlFor="edit-desc">Description</Label>
+  1749→              <Textarea
+  1750→                id="edit-desc"
+  1751→                value={description}
+  1752→                onChange={(e) => setDescription(e.target.value)}
+  1753→                rows={3}
+  1754→              />
+  1755→            </div>
+  1756→            <div className="space-y-2">
+  1757→              <Label>Mode</Label>
+  1758→              <Select value={mode} onValueChange={(v) => setMode(v as 'non-coder' | 'developer')}>
+  1759→                <SelectTrigger>
+  1760→                  <SelectValue />
+  1761→                </SelectTrigger>
+  1762→                <SelectContent>
+  1763→                  <SelectItem value="non-coder">Non-Coder</SelectItem>
+  1764→                  <SelectItem value="developer">Developer</SelectItem>
+  1765→                </SelectContent>
+  1766→              </Select>
+  1767→            </div>
+  1768→            <Button
+  1769→              type="submit"
+  1770→              className="bg-amber-600 hover:bg-amber-700 text-white"
+  1771→              disabled={updateProject.isPending}
+  1772→            >
+  1773→              {updateProject.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+  1774→              Save Changes
+  1775→            </Button>
+  1776→          </form>
+  1777→        </CardContent>
+  1778→      </Card>
+  1779→
+  1780→      <Card className="border-destructive/30">
+  1781→        <CardHeader>
+  1782→          <CardTitle className="text-base text-destructive">Danger Zone</CardTitle>
+  1783→          <CardDescription>Permanently delete this project and all its data.</CardDescription>
+  1784→        </CardHeader>
+  1785→        <CardContent>
+  1786→          <AlertDialog>
+  1787→            <AlertDialogTrigger asChild>
+  1788→              <Button variant="destructive" size="sm">
+  1789→                <Trash2 className="h-4 w-4 mr-2" />
+  1790→                Delete Project
+  1791→              </Button>
+  1792→            </AlertDialogTrigger>
+  1793→            <AlertDialogContent>
+  1794→              <AlertDialogHeader>
+  1795→                <AlertDialogTitle>Delete &quot;{project.name}&quot;?</AlertDialogTitle>
+  1796→                <AlertDialogDescription>
+  1797→                  This will permanently delete the project, all conversations, PRD versions, and agent run history.
+  1798→                  This action cannot be undone.
+  1799→                </AlertDialogDescription>
+  1800→              </AlertDialogHeader>
+  1801→              <AlertDialogFooter>
+  1802→                <AlertDialogCancel>Cancel</AlertDialogCancel>
+  1803→                <AlertDialogAction
+  1804→                  onClick={() => deleteProject.mutate()}
+  1805→                  className="bg-destructive text-white hover:bg-destructive/90"
+  1806→                >
+  1807→                  Delete
+  1808→                </AlertDialogAction>
+  1809→              </AlertDialogFooter>
+  1810→            </AlertDialogContent>
+  1811→          </AlertDialog>
+  1812→        </CardContent>
+  1813→      </Card>
+  1814→    </div>
+  1815→  )
+  1816→}
+  1817→
+  1818→// ═══════════════════════════════════════════════════════════════════════
+  1819→// SKILLS VIEW
+  1820→// ═══════════════════════════════════════════════════════════════════════
+  1821→
+  1822→function SkillsView() {
+  1823→  const queryClient = useQueryClient()
+  1824→  const [installOpen, setInstallOpen] = useState(false)
+  1825→  const [detailSkill, setDetailSkill] = useState<Skill | null>(null)
+  1826→
+  1827→  const { data: skills = [], isLoading } = useQuery({
+  1828→    queryKey: ['skills'],
+  1829→    queryFn: () => skillsApi.list(),
+  1830→  })
+  1831→
+  1832→  const toggleSkill = useMutation({
+  1833→    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
+  1834→      skillsApi.update(id, { isActive: !isActive }),
+  1835→    onSuccess: () => {
+  1836→      queryClient.invalidateQueries({ queryKey: ['skills'] })
+  1837→      toast.success('Skill updated!')
+  1838→    },
+  1839→    onError: (err: any) => toast.error(err.message || 'Failed to update skill'),
+  1840→  })
+  1841→
+  1842→  const deleteSkill = useMutation({
+  1843→    mutationFn: (id: string) => skillsApi.delete(id),
+  1844→    onSuccess: () => {
+  1845→      queryClient.invalidateQueries({ queryKey: ['skills'] })
+  1846→      setDetailSkill(null)
+  1847→      toast.success('Skill deleted')
+  1848→    },
+  1849→    onError: (err: any) => toast.error(err.message || 'Failed to delete skill'),
+  1850→  })
+  1851→
+  1852→  const reloadSkills = useMutation({
+  1853→    mutationFn: () => skillsApi.reload(),
+  1854→    onSuccess: () => {
+  1855→      queryClient.invalidateQueries({ queryKey: ['skills'] })
+  1856→      toast.success('Skills reloaded from filesystem')
+  1857→    },
+  1858→    onError: (err: any) => toast.error(err.message || 'Failed to reload skills'),
+  1859→  })
+  1860→
+  1861→  return (
+  1862→    <motion.div
+  1863→      className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full"
+  1864→      variants={pageVariants}
+  1865→      initial="initial"
+  1866→      animate="animate"
+  1867→      exit="exit"
+  1868→    >
+  1869→      {/* Header */}
+  1870→      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
+  1871→        <div>
+  1872→          <h1 className="text-2xl sm:text-3xl font-bold">Skills</h1>
+  1873→          <p className="text-muted-foreground mt-1">Manage AI skill modules for your PRD generation.</p>
+  1874→        </div>
+  1875→        <div className="flex gap-2 self-start">
+  1876→          <Button variant="outline" size="sm" onClick={() => reloadSkills.mutate()} disabled={reloadSkills.isPending}>
+  1877→            <RefreshCw className={`h-4 w-4 mr-2 ${reloadSkills.isPending ? 'animate-spin' : ''}`} />
+  1878→            Reload
+  1879→          </Button>
+  1880→          <Button size="sm" className="bg-amber-600 hover:bg-amber-700 text-white" onClick={() => setInstallOpen(true)}>
+  1881→            <Plus className="h-4 w-4 mr-2" />
+  1882→            Install Skill
+  1883→          </Button>
+  1884→        </div>
+  1885→      </div>
+  1886→
+  1887→      {/* Skills Grid */}
+  1888→      {isLoading ? (
+  1889→        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+  1890→          {[1, 2, 3].map((i) => (
+  1891→            <Card key={i}>
+  1892→              <CardContent className="p-6">
+  1893→                <Skeleton className="h-5 w-3/4 mb-3" />
+  1894→                <Skeleton className="h-4 w-full mb-2" />
+  1895→                <Skeleton className="h-4 w-1/2" />
+  1896→              </CardContent>
+  1897→            </Card>
+  1898→          ))}
+  1899→        </div>
+  1900→      ) : skills.length === 0 ? (
+  1901→        <Card>
+  1902→          <CardContent className="flex flex-col items-center justify-center py-16 text-center">
+  1903→            <div className="h-16 w-16 rounded-full bg-muted flex items-center justify-center mb-4">
+  1904→              <Wrench className="h-8 w-8 text-muted-foreground" />
+  1905→            </div>
+  1906→            <h3 className="font-semibold text-lg mb-2">No skills installed</h3>
+  1907→            <p className="text-muted-foreground text-sm mb-6 max-w-sm">
+  1908→              Install skill modules to extend PRD Forge&apos;s capabilities with specialized AI behaviors.
+  1909→            </p>
+  1910→            <Button className="bg-amber-600 hover:bg-amber-700 text-white" onClick={() => setInstallOpen(true)}>
+  1911→              <Plus className="h-4 w-4 mr-2" />
+  1912→              Install Your First Skill
+  1913→            </Button>
+  1914→          </CardContent>
+  1915→        </Card>
+  1916→      ) : (
+  1917→        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+  1918→          {skills.map((skill, i) => (
+  1919→            <motion.div
+  1920→              key={skill.id}
+  1921→              initial={{ opacity: 0, y: 16 }}
+  1922→              animate={{ opacity: 1, y: 0 }}
+  1923→              transition={{ delay: i * 0.05, duration: 0.3 }}
+  1924→            >
+  1925→              <Card className="hover:shadow-md transition-shadow">
+  1926→                <CardHeader className="pb-3">
+  1927→                  <div className="flex items-start justify-between">
+  1928→                    <div className="flex items-center gap-2 min-w-0">
+  1929→                      <div className="h-8 w-8 rounded-md bg-amber-500/10 flex items-center justify-center flex-shrink-0">
+  1930→                        <Package className="h-4 w-4 text-amber-600 dark:text-amber-500" />
+  1931→                      </div>
+  1932→                      <CardTitle className="text-sm truncate">{skill.name}</CardTitle>
+  1933→                    </div>
+  1934→                    <Switch
+  1935→                      checked={skill.isActive}
+  1936→                      onCheckedChange={() => toggleSkill.mutate({ id: skill.id, isActive: skill.isActive })}
+  1937→                    />
+  1938→                  </div>
+  1939→                  <CardDescription className="line-clamp-2 text-xs">{skill.description}</CardDescription>
+  1940→                </CardHeader>
+  1941→                <CardContent className="pt-0 pb-4">
+  1942→                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+  1943→                    <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+  1944→                      {skill.scope === 'GLOBAL' ? <Globe className="h-2.5 w-2.5 mr-0.5" /> : <FolderOpen className="h-2.5 w-2.5 mr-0.5" />}
+  1945→                      {skill.scope}
+  1946→                    </Badge>
+  1947→                    <Badge variant="outline" className="text-[10px] px-1.5 py-0">{skill.version}</Badge>
+  1948→                    <Badge variant="outline" className="text-[10px] px-1.5 py-0">{skill.sourceType.replace('_', ' ')}</Badge>
+  1949→                  </div>
+  1950→                  <div className="flex gap-2 mt-3">
+  1951→                    <Button
+  1952→                      variant="outline"
+  1953→                      size="sm"
+  1954→                      className="flex-1 h-7 text-xs"
+  1955→                      onClick={() => setDetailSkill(detailSkill?.id === skill.id ? null : skill)}
+  1956→                    >
+  1957→                      <Eye className="h-3 w-3 mr-1" />
+  1958→                      Details
+  1959→                    </Button>
+  1960→                    <AlertDialog>
+  1961→                      <AlertDialogTrigger asChild>
+  1962→                        <Button variant="ghost" size="sm" className="h-7 text-xs text-destructive hover:text-destructive">
+  1963→                          <Trash2 className="h-3 w-3" />
+  1964→                        </Button>
+  1965→                      </AlertDialogTrigger>
+  1966→                      <AlertDialogContent>
+  1967→                        <AlertDialogHeader>
+  1968→                          <AlertDialogTitle>Delete &quot;{skill.name}&quot;?</AlertDialogTitle>
+  1969→                          <AlertDialogDescription>
+  1970→                            This will permanently remove this skill. This action cannot be undone.
+  1971→                          </AlertDialogDescription>
+  1972→                        </AlertDialogHeader>
+  1973→                        <AlertDialogFooter>
+  1974→                          <AlertDialogCancel>Cancel</AlertDialogCancel>
+  1975→                          <AlertDialogAction
+  1976→                            onClick={() => deleteSkill.mutate(skill.id)}
+  1977→                            className="bg-destructive text-white hover:bg-destructive/90"
+  1978→                          >
+  1979→                            Delete
+  1980→                          </AlertDialogAction>
+  1981→                        </AlertDialogFooter>
+  1982→                      </AlertDialogContent>
+  1983→                    </AlertDialog>
+  1984→                  </div>
+  1985→                </CardContent>
+  1986→              </Card>
+  1987→            </motion.div>
+  1988→          ))}
+  1989→        </div>
+  1990→      )}
+  1991→
+  1992→      {/* Skill Detail */}
+  1993→      <AnimatePresence>
+  1994→        {detailSkill && (
+  1995→          <motion.div
+  1996→            initial={{ opacity: 0, height: 0 }}
+  1997→            animate={{ opacity: 1, height: 'auto' }}
+  1998→            exit={{ opacity: 0, height: 0 }}
+  1999→            className="overflow-hidden mt-6"
+  2000→          >
+
+[showing lines 1-2000 of 2276; use offset=2001 with limit to continue reading]

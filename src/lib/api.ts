@@ -241,7 +241,7 @@ export const projectsApi = {
     return apiFetch<Project[]>(`/api/projects${params}`);
   },
 
-  create: (data: { workspaceId: string; name: string; description?: string; mode?: 'non-coder' | 'developer' }) =>
+  create: (data: { workspaceId?: string; name: string; description?: string; mode?: 'non-coder' | 'developer' }) =>
     apiFetch<Project>('/api/projects', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -277,7 +277,112 @@ export const chatApi = {
       method: 'POST',
       body: JSON.stringify(data ?? {}),
     }),
+
+  sendStreaming: async (
+    projectId: string,
+    data: { message: string },
+    onChunk: (text: string) => void,
+    onDone: (message: ConversationMessage) => void,
+    onError: (err: Error) => void,
+  ): Promise<void> => {
+    const { accessToken } = useAuthStore.getState();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (accessToken) {
+      headers['Authorization'] = `Bearer ${accessToken}`;
+    }
+
+    try {
+      const res = await fetch(`/api/projects/${projectId}/chat?stream=true`, {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+      });
+
+      if (res.status === 401) {
+        const refreshed = await refreshAccessToken();
+        if (refreshed) {
+          const newToken = useAuthStore.getState().accessToken;
+          if (newToken) headers['Authorization'] = `Bearer ${newToken}`;
+          const retryRes = await fetch(`/api/projects/${projectId}/chat?stream=true`, {
+            method: 'POST',
+            headers,
+            credentials: 'include',
+          });
+          if (!retryRes.ok) {
+            const errBody = await retryRes.json().catch(() => ({ message: 'Request failed' }));
+            onError(new Error(errBody.message || 'Request failed'));
+            return;
+          }
+          await processSSEStream(retryRes, onChunk, onDone, onError);
+          return;
+        }
+        onError(new Error('Session expired. Please sign in again.'));
+        return;
+      }
+
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({ message: 'Request failed' }));
+        onError(new Error(errBody.message || 'Request failed'));
+        return;
+      }
+
+      await processSSEStream(res, onChunk, onDone, onError);
+    } catch (err) {
+      onError(err instanceof Error ? err : new Error('Network error'));
+    }
+  },
 };
+
+async function processSSEStream(
+  res: Response,
+  onChunk: (text: string) => void,
+  onDone: (message: ConversationMessage) => void,
+  onError: (err: Error) => void,
+) {
+  const reader = res.body?.getReader();
+  if (!reader) {
+    onError(new Error('No response body'));
+    return;
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith('data: ')) continue;
+
+        try {
+          const parsed = JSON.parse(trimmed.slice(6));
+          if (parsed.type === 'token' && parsed.content) {
+            onChunk(parsed.content);
+          } else if (parsed.type === 'done' && parsed.message) {
+            onDone(parsed.message as ConversationMessage);
+          } else if (parsed.type === 'error') {
+            onError(new Error(parsed.content || 'Stream error'));
+          }
+        } catch {
+          // Skip malformed lines
+        }
+      }
+    }
+  } catch (err) {
+    onError(err instanceof Error ? err : new Error('Stream read error'));
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 // ─── PRD API ──────────────────────────────────────────────────────────
 
